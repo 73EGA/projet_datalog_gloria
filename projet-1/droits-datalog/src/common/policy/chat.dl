@@ -1,0 +1,84 @@
+% Politique des droits de la messagerie.
+% Le serveur fournit les faits ; ces règles décident.
+
+% Rangs des rôles
+rank("member", 1).
+rank("admin", 2).
+rank("owner", 3).
+
+% Capacité d'un groupe
+capacity(3).
+
+above(G, S, T) :- role(G, S, RS), role(G, T, RT),
+    rank(RS, NS), rank(RT, NT), NS > NT.
+
+group_admin(G, U) :- role(G, U, "owner").
+group_admin(G, U) :- role(G, U, "admin").
+
+% Taille du groupe : on fixe G, puis on compte les membres distincts
+size(G, N) :- group(G), count(U, member(G, U), N).
+room(G) :- group(G), size(G, N), capacity(C), N < C.
+
+% Envoyer : membre non muet (si send=all), ou propriétaire/admin
+allow(U, "gbroadcast", G, "-") :- request(U, "gbroadcast", G, "-"),
+    member(G, U), setting(G, "send", "all"), not(muted(G, U)).
+allow(U, "gbroadcast", G, "-") :- request(U, "gbroadcast", G, "-"),
+    group_admin(G, U).
+
+% Livrer : on garde ceux qui n'ont pas bloqué l'expéditeur
+deliver(D) :- request(U, "gbroadcast", G, "-"), member(G, D), U != D,
+    not(blocked(D, U)).
+
+% A. Créer, entrer, sortir
+allow(U, "cgroupe", G, "-") :- request(U, "cgroupe", G, "-"), not(group(G)).
+
+allow(U, "join", G, "-") :- request(U, "join", G, "-"),
+    group(G), setting(G, "join", "open"),
+    not(member(G, U)), not(banned(G, U)), room(G).
+
+allow(U, "join", G, "-") :- request(U, "join", G, "-"),
+    group(G), setting(G, "join", "invite"), invited(G, U),
+    not(member(G, U)), not(banned(G, U)), room(G).
+
+allow(U, "leave", G, "-") :- request(U, "leave", G, "-"),
+    member(G, U), not(role(G, U, "owner")).
+
+% B. Consulter
+consult("members").
+consult("msgs").
+consult("states").
+allow(U, A, G, "-") :- request(U, A, G, "-"), consult(A), member(G, U).
+
+% C. Inviter et modérer
+can_invite(G, U) :- member(G, U), setting(G, "invite", "all").
+can_invite(G, U) :- group_admin(G, U).
+
+allow(U, "invite", G, D) :- request(U, "invite", G, D), can_invite(G, U),
+    not(member(G, D)), not(banned(G, D)), not(invited(G, D)).
+
+allow(U, "kick", G, D) :- request(U, "kick", G, D),
+    above(G, U, D), member(G, D).
+
+allow(U, "ban", G, D) :- request(U, "ban", G, D), role(G, U, "owner"),
+    account(D), not(role(G, D, "owner")), not(role(G, D, "admin")),
+    not(banned(G, D)).
+
+allow(U, "unban", G, D) :- request(U, "unban", G, D),
+    group_admin(G, U), banned(G, D).
+
+% D. Rôles et sourdine
+allow(U, "promote", G, D) :- request(U, "promote", G, D),
+    role(G, U, "owner"), role(G, D, "member").
+allow(U, "demote", G, D) :- request(U, "demote", G, D),
+    role(G, U, "owner"), role(G, D, "admin").
+allow(U, "mute", G, D) :- request(U, "mute", G, D),
+    above(G, U, D), not(muted(G, D)).
+allow(U, "unmute", G, D) :- request(U, "unmute", G, D),
+    group_admin(G, U), muted(G, D).
+
+% E. Réglages
+allow(U, "set", G, "-") :- request(U, "set", G, "-"), group_admin(G, U).
+
+% F. Blocages personnels
+allow(U, "block", "-", D) :- request(U, "block", "-", D), account(D), U != D.
+allow(U, "unblock", "-", D) :- request(U, "unblock", "-", D), account(D), U != D.
